@@ -14,6 +14,7 @@ Esta pasta é a **especificação técnica viva** da infraestrutura do ERP Bem C
 | [`runbooks/aws-ecs-architecture-by-layer.md`](runbooks/aws-ecs-architecture-by-layer.md) | **Guia didático da prod AWS ECS, camada por camada** (Rede/RDS/Secrets/ECS/ELB/CloudWatch) — diagramas + Terraform/HCL + Task Def JSON | Dev + Infra |
 | [`runbooks/ci-cd-pipeline.md`](runbooks/ci-cd-pipeline.md) | **Guia do pipeline CI/CD** CodePipeline→CodeBuild→ECR→CodeDeploy→ECS — `buildspec.yml`/`appspec.yaml`/`taskdef.json` + diagramas | Dev + Infra |
 | [`runbooks/deploy-and-operations.md`](runbooks/deploy-and-operations.md) | **Runbook de deploy & operações** — subir, verificar, debugar (RBs), rollback, rotação | Dev + Infra + Oncall |
+| [`runbooks/cutover-legacy-to-core-prod.md`](runbooks/cutover-legacy-to-core-prod.md) | **Runbook de cutover de dados legado→core em produção** — ordem runEtl→contracts→financial, gates, reconciliação/aceite, adoção de órfão, janela/freeze, rollback de dados | Dev + Infra + P.O. |
 | [`runbooks/observability-self-hosted-plan.md`](runbooks/observability-self-hosted-plan.md) | Plano de OTel + GlitchTip self-hosted no tailnet (fase 1 — ADR-0019) | Dev + Infra |
 | [`adr/`](adr/) | Decisões arquiteturais específicas deste repo | Todos |
 
