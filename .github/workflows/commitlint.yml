@@ -1,14 +1,78 @@
 name: Commitlint
 
-# Consome o reusable workflow centralizado na organizacao.
-# Para alterar regras de Conventional Commits, edite:
-# https://github.com/ERP-Bem-Comum/.github/blob/main/.github/workflows/commitlint.yml
+# Antes este workflow apenas chamava o reusable centralizado da organizacao
+# (uses: ERP-Bem-Comum/.github/.github/workflows/commitlint.yml@main), mas essa
+# chamada resultava em `startup_failure` em TODO PR — o run nem iniciava, entao o
+# gate de Conventional Commits nunca rodava de fato.
+#
+# Solucao: inlinar o job aqui, autocontido, mantendo a MESMA config padrao da org
+# (lista de types + regras afrouxadas). Se/quando o reusable da org for corrigido,
+# da para voltar a consumi-lo trocando `jobs:` por um unico `uses:`.
 
 on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited]
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   commitlint:
-    uses: ERP-Bem-Comum/.github/.github/workflows/commitlint.yml@main
+    name: Validar Conventional Commits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar commitlint
+        run: npm install --no-save @commitlint/cli@^19 @commitlint/config-conventional@^19
+
+      - name: Escrever configuracao padrao da organizacao
+        run: |
+          cat > commitlint.config.cjs <<'CONFIG'
+          // Configuracao padrao da organizacao ERP Bem Comum.
+          // Override permitido apenas adicionando um commitlint.config.{js,cjs,mjs}
+          // ou .commitlintrc.* no proprio repositorio, mas mantenha esta lista
+          // de tipos como minimo aceito.
+          module.exports = {
+            extends: ['@commitlint/config-conventional'],
+            rules: {
+              'type-enum': [2, 'always', [
+                'feat',
+                'fix',
+                'docs',
+                'refactor',
+                'test',
+                'perf',
+                'build',
+                'ci',
+                'chore',
+                'revert',
+              ]],
+              'subject-case': [0],
+              'body-max-line-length': [0],
+              'footer-max-line-length': [0],
+            },
+          };
+          CONFIG
+
+      - name: Validar commits do PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            echo "Contexto sem PR detectado; validando apenas o ultimo commit."
+            npx commitlint --from HEAD~1 --to HEAD --verbose
+          else
+            npx commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
+          fi
