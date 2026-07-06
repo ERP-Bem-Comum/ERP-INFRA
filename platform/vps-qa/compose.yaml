@@ -77,6 +77,10 @@ services:
       PROGRAMS_DRIVER: mysql
       FINANCIAL_DRIVER: mysql
       AUTH_RESET_BASE_URL: ${APP_URL:?defina APP_URL}
+      # Bases dos links de e-mail de ativação de convite e de autocadastro (core-api #331).
+      # Obrigatórias em NODE_ENV=production (ausente/vazia = erro no boot). Mesmo padrão do reset.
+      AUTH_ACTIVATION_BASE_URL: ${APP_URL:?defina APP_URL}
+      PARTNERS_SELF_REGISTRATION_BASE_URL: ${APP_URL:?defina APP_URL}
       AUTH_LOGIN_RATE_LIMIT_MAX: ${AUTH_LOGIN_RATE_LIMIT_MAX:-5}
       AUTH_LOGIN_RATE_LIMIT_WINDOW: ${AUTH_LOGIN_RATE_LIMIT_WINDOW:-1 minute}
       # Atrás do Caddy na mesma rede docker — confiar nos X-Forwarded-*.
