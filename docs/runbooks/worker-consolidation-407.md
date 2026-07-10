@@ -97,7 +97,9 @@ Nomes seguem a convenção **family = service = `/erp/prod/<servico>`**.
 
 ## 6. Antes de aplicar — checklist
 
-- [ ] **Validar o runner no x99** com `WORKER_GROUP=outbox|projections|email` reais (boot dos 3 grupos sem exit 78, loops processando) — é a validação end-to-end que faltou.
+> ✅ **Runner validado no x99 em 2026-07-10** — schema dos 7 módulos migrado (`jobs/migrate/run.ts`) + túnel SSH `-L 3306`. Boot + shutdown limpo dos 3 grupos: `outbox` 2/2, `projections` 3/3 (**3 conexões = 1 pool** para 3 workers), `email` 1/1; `WORKER_GROUP` inválido/ausente → **exit 78**; job `payable-view-backfill` **exit 0** contra o schema real. Falta só a execução em **prod** (ops).
+
+- [x] **Validar o runner no x99** com `WORKER_GROUP=outbox|projections|email` reais (boot dos 3 grupos sem exit 78, loops processando) — é a validação end-to-end que faltou.
 - [ ] **Backfill do `fin_payable_view`** antes/junto de ativar o grupo `projections` (o payable-view entra em prod pela 1ª vez). Reusar o padrão do `supplier-view-backfill` (job one-shot).
 - [ ] **`OUTBOX_CONSUMER_ID` do grupo outbox** é compartilhado (`worker-outbox`) — logs dos 2 outbox se misturam. Aceitável (SKIP LOCKED garante a concorrência), mas registrar follow-up se a observabilidade exigir consumerIds distintos.
 - [ ] **Dimensionamento** cpu/memory `256/512` herdado dos workers atuais — o grupo `projections` roda 3 loops num processo; **revisar `Threads_connected`/memória após 24h** e subir para `512/1024` se necessário.
