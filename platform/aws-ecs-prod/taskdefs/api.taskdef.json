@@ -49,6 +49,14 @@
           "value": "mysql"
         },
         {
+          "name": "BUDGET_PLANS_DRIVER",
+          "value": "mysql"
+        },
+        {
+          "name": "REPORTS_DRIVER",
+          "value": "mysql"
+        },
+        {
           "name": "S3_REGION",
           "value": "<REGIAO>"
         },
@@ -89,6 +97,10 @@
         {
           "name": "FINANCIAL_DATABASE_URL",
           "valueFrom": "arn:aws:secretsmanager:<REGIAO>:<ACCOUNT_ID>:secret:erp/prod/FINANCIAL_DATABASE_URL"
+        },
+        {
+          "name": "BUDGET_PLANS_DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:<REGIAO>:<ACCOUNT_ID>:secret:erp/prod/BUDGET_PLANS_DATABASE_URL"
         },
         {
           "name": "AUTH_JWT_PRIVATE_KEY",
