@@ -21,7 +21,8 @@
 - **Subir:** [§3 dev local](#3-subir-a-aplicação) · [§4 QA (CI/CD)](#4-qa--cicd-o-jeito-normal) · [§5 prod (AWS ECS)](#5-prod-aws-ecs) · [§5.1 comandos AWS CLI](#51-comandos-úteis-aws-cli) · [§5.2 rollback ECS](#52-rollback-em-produção-ecs) · [§5.3 troubleshooting ECS](#53-troubleshooting-de-produção-ecs)
 - **Entender o pipeline (didático):** [`ci-cd-pipeline.md`](ci-cd-pipeline.md) (CodePipeline → CodeBuild → ECR → CodeDeploy → ECS)
 - **Verificar:** [§6 smoke checks](#6-verificação-pós-deploy-smoke-checks)
-- **Quando algo quebra (RBs):** [RB-001 login "server"](#rb-001--login-falha-com-algo-deu-errado--error-server) · [RB-002 deploy vermelho](#rb-002--deploy-ci-vermelho) · [RB-003 boot crash](#rb-003--container-crasha-no-boot) · [RB-004 /ready 503](#rb-004--ready-retorna-503) · [RB-005 core-api 5xx](#rb-005--core-api-authlogin-5xx) · [RB-006 disco cheio](#rb-006--vps-sem-disco) · [RB-007 rollback](#rb-007--rollback) · [RB-008 rotação de key](#rb-008--rotação-da-auth-key-do-tailnet)
+- **RBAC bypass (super-usuário):** [§7 modo `AUTH_RBAC_MODE`](#7-modo-de-operação-rbac-bypass-auth_rbac_mode--adr-0052)
+- **Quando algo quebra (RBs):** [RB-001 login "server"](#rb-001--login-falha-com-algo-deu-errado--error-server) · [RB-002 deploy vermelho](#rb-002--deploy-ci-vermelho) · [RB-003 boot crash](#rb-003--container-crasha-no-boot) · [RB-004 /ready 503](#rb-004--ready-retorna-503) · [RB-005 core-api 5xx](#rb-005--core-api-authlogin-5xx) · [RB-006 disco cheio](#rb-006--vps-sem-disco) · [RB-007 rollback](#rb-007--rollback) · [RB-008 rotação de key](#rb-008--rotação-da-auth-key-do-tailnet) · [RB-009 403 mudo](#rb-009--usuário-logado-recebe-403--acesso-negado-indevido-o-403-mudo)
 - **Manutenção:** [§11 rotação de segredos](#11-rotação-de-segredos-prazos) · [§12 escalonamento](#12-escalonamento) · [§13 melhoria contínua](#13-melhoria-contínua--automação)
 
 ---
@@ -34,6 +35,7 @@
 | **Deploy QA** | `git push` em **`develop`** → CI builda + escaneia + publica + deploya sozinho |
 | **Está no ar?** | `curl -fsS https://<host>/health` (200) · `…/ready` (200 `{config:true,coreApi:true}`) |
 | **Login quebrou** | [RB-001](#rb-001--login-falha-com-algo-deu-errado--error-server) (90% é `CORE_API_URL` sem `/api`) |
+| **Usuário logado com 403 indevido** | [RB-009](#rb-009--usuário-logado-recebe-403--acesso-negado-indevido-o-403-mudo) (sync do catálogo; ou RBAC bypass — [§7](#7-modo-de-operação-rbac-bypass-auth_rbac_mode--adr-0052)) |
 | **Rollback** | [RB-007](#rb-007--rollback) |
 
 ---
@@ -262,6 +264,53 @@ curl -fsS $HOST/ready     # 200 {"status":"ready","checks":{"config":true,"coreA
 
 ---
 
+## 7. Modo de operação: RBAC bypass (`AUTH_RBAC_MODE`) — ADR-0052
+
+> **O que é:** um interruptor de env que **desliga a autorização por permissão** do core-api. Com ele ligado, **todo usuário autenticado vira super-usuário** — a rota exige só *"está logado"*, não *"tem a permissão X"*. **A autenticação NÃO muda:** sem token válido continua **401**; só o **403 por permissão** deixa de existir.
+>
+> **Por que existe:** o RBAC de produção depende de o catálogo de permissões estar semeado no ambiente. Quando isso falha (permissão nova que não chegou — o "403 mudo"), o bypass destrava a operação até o catálogo ser corrigido. Ver **RB-009**.
+
+### Como funciona (o essencial pra operar)
+
+| | |
+|---|---|
+| **Env** | `AUTH_RBAC_MODE` no container do **core-api** (a família de task `erp-prod-api` no ECS; no QA, o serviço `http` do compose). |
+| **Valores** | `enforced` (**default**) = RBAC ligado, normal. `bypass` = autorização desligada. |
+| **Fail-secure** | SÓ o valor **exato** `bypass` liga. Ausente, `enforced`, ou **qualquer typo** (`1`, `true`, `on`, `off`, `BYPASS`) → **`enforced`**. Um erro de digitação **nunca** abre o sistema por acidente. |
+| **Sinal no boot** | Com `bypass`, o container **imprime um banner gritante no stderr** (visível nos logs do CloudWatch/deploy): `⚠️ AUTORIZAÇÃO RBAC DESLIGADA — TODO USUÁRIO AUTENTICADO É SUPER-USUÁRIO`, com o `NODE_ENV`. Se o banner **não** aparece no boot, o bypass **não** está ativo. |
+| **Escopo** | Total: inclui a **auto-gestão de papéis** (atribuir/revogar role, conceder alçada) — é o que permite se auto-recuperar do 403 mudo dando a si mesmo as permissões. |
+| **Reversível** | Sem migração, sem dado. Remover a env (ou pôr `enforced`) + restart. O código do RBAC fica intacto. |
+
+### Ligar em produção (ECS)
+
+`AUTH_RBAC_MODE` é **variável de comportamento, não segredo** → entra no bloco `environment` do task def (ao lado de `NODE_ENV`/`AUTH_DRIVER`), **não** em `secrets`/Secret Manager.
+
+```bash
+# 1. Edite a família de task da API: adicione ao "environment"
+#      { "name": "AUTH_RBAC_MODE", "value": "bypass" }
+#    (registre uma nova revision da task def — como qualquer mudança de env)
+
+# 2. Aponte o Service para a nova revision (deploy rolling)
+aws ecs update-service --cluster <CLUSTER> --service erp-prod-api \
+  --task-definition erp-prod-api:<NOVA_REVISION> --force-new-deployment
+
+# 3. Confirme nos logs de boot da nova task que o BANNER apareceu (senão não ligou)
+```
+
+**QA:** setar `AUTH_RBAC_MODE=bypass` no serviço `http` do `platform/vps-qa/compose.yaml` e `./deploy.sh`.
+
+### Desligar (reverter)
+
+Remover a env (ou `value: "enforced"`) → nova revision → `update-service`. Ao voltar ao `enforced`, **o RBAC volta a valer com o catálogo que estiver no banco naquele momento**.
+
+### ⚠️ Riscos — leia antes de ligar em produção
+
+- **Qualquer usuário autenticado executa QUALQUER operação** enquanto ligado: aprovar pagamento, excluir plano, gerir usuários, desfazer conciliação. A superfície é toda a API de escrita.
+- **Escalação persistida:** como o bypass inclui a gestão de papéis, alguém pode, durante o bypass, **atribuir a si uma role administrativa que SOBREVIVE ao desligar** o bypass. Reverter uma escalação indevida = voltar ao `enforced` **e** revogar as roles concedidas no período.
+- **Trate como estado temporário.** Ligue para destravar um incidente; desligue assim que o catálogo for corrigido. O único sinal contínuo de que está ligado é o banner do último boot.
+
+---
+
 # 🔧 Runbooks de incidente (RB)
 
 > Cada RB é uma tarefa sequencial. Comece pelo **Sintoma**. Se a **Resolução** não resolver, vá em **Escalonar**.
@@ -353,6 +402,18 @@ curl -fsS $HOST/ready     # 200 {"status":"ready","checks":{"config":true,"coreA
   (`gh workflow run`/agendado **não** dispara de `develop` — só da branch default `main`.)
 
 ---
+
+## RB-009 — Usuário logado recebe **403 / acesso negado** indevido (o "403 mudo")
+
+- **Sintoma:** um usuário **autenticado** (login funciona) toma **403** numa tela/ação que deveria poder usar. O core-api sobe conectado e nega, sem erro no log. Típico logo após uma release que introduziu uma permissão nova.
+- **Severidade:** 🟠 média/alta (o usuário fica bloqueado; login e o resto funcionam).
+- **Causa-raiz:** o **catálogo de permissões** do ambiente está **defasado** vs. o código — a permissão nova entrou no catálogo em código mas não chegou ao banco daquele ambiente (seed one-shot / job de sync não rodou). O RBAC é fail-closed → nega.
+- **Resolução (por ordem de preferência):**
+  1. **Sincronizar o catálogo (cura real):** rodar o job `auth:sync-permissions` no ambiente (reconcilia o catálogo em código com o banco; idempotente). Corrige de vez.
+  2. **Destravar já, se o sync não for viável na hora:** ligar o **RBAC bypass** — ver **[§7](#7-modo-de-operação-rbac-bypass-auth_rbac_mode--adr-0052)**. Faz todo autenticado passar (inclusive para se auto-atribuir papéis). **É paliativo:** desligue assim que o catálogo for corrigido.
+- **Verificação:** o usuário refaz a ação → **200**. Se usou o bypass, confirme o banner no boot; depois de sincronizar o catálogo, **reverta para `enforced`** e valide que o acesso legítimo persiste sem o bypass.
+- **⚠️ Ao usar o bypass:** leia os riscos em [§7](#7-modo-de-operação-rbac-bypass-auth_rbac_mode--adr-0052) — todo autenticado vira super-usuário, e roles atribuídas durante o bypass sobrevivem ao desligar.
+- **Escalonar:** se o sync não resolve (permissão não existe nem no código) → Tech Lead (core-api).
 
 ## 11. Rotação de segredos (prazos)
 
