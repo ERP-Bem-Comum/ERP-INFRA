@@ -2,10 +2,10 @@
 
 # 🔐 Autenticação via Amazon Cognito — runbook de migração
 
-> **Status:** 🔵 PLANEJADA — infra provisionada (User Pool + app client + SES), código do `core-api`/`web-app` pendente.
-> **Origem:** decisão de segurança de autenticação (endurecer login com MFA + Threat Protection).
-> **Depende de:** `core-api` módulo `auth` (hoje ES256/Argon2) · `web-app` (BFF) · Terraform `module_cognito` (`erp-bem-comum-terraform/modules/cognito`).
-> **Audiência:** Dev + Infra + Security.
+> **Status:** 🔵 PLANEJADA — infra provisionada (User Pool + app client + SES), código do `core-api`/`web-app` pendente.  
+> **Origem:** decisão de segurança de autenticação (endurecer login com MFA + Threat Protection).  
+> **Depende de:** `core-api` módulo `auth` (hoje ES256/Argon2) · `web-app` (BFF) · Terraform `module_cognito` (`erp-bem-comum-terraform/modules/cognito`).  
+> **Audiência:** Dev + Infra + Security.  
 
 ---
 
