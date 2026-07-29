@@ -16,6 +16,7 @@ Esta pasta é a **especificação técnica viva** da infraestrutura do ERP Bem C
 | [`runbooks/deploy-and-operations.md`](runbooks/deploy-and-operations.md) | **Runbook de deploy & operações** — subir, verificar, debugar (RBs), rollback, rotação | Dev + Infra + Oncall |
 | [`runbooks/cutover-legacy-to-core-prod.md`](runbooks/cutover-legacy-to-core-prod.md) | **Runbook de cutover de dados legado→core em produção** — ordem runEtl→contracts→financial, gates, reconciliação/aceite, adoção de órfão, janela/freeze, rollback de dados | Dev + Infra + P.O. |
 | [`runbooks/observability-self-hosted-plan.md`](runbooks/observability-self-hosted-plan.md) | Plano de OTel + GlitchTip self-hosted no tailnet (fase 1 — ADR-0019) | Dev + Infra |
+| [`runbooks/cognito-auth.md`](runbooks/cognito-auth.md) | **Runbook de migração da autenticação para Amazon Cognito** — MFA/TOTP obrigatório + Threat Protection, env vars, ajustes de código (dev), plano paralelo→cutover | Dev + Infra + Security |
 | [`adr/`](adr/) | Decisões arquiteturais específicas deste repo | Todos |
 
 ## Status dos documentos

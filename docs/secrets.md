@@ -59,6 +59,36 @@ Formato esperado: `mysql://user:password@host:3306/database?ssl-mode=REQUIRED`
 | `OIDC_CLIENT_ID` | Cliente OIDC (Zitadel ou equivalente) | `web-app` (BFF) | conforme IdP |
 | `OIDC_CLIENT_SECRET` | Secret correspondente | `web-app` (BFF) | trimestral |
 
+### 2.3.1. Autenticação — Amazon Cognito (🔵 planejado)
+
+> Substitui, quando o cutover for concluído, os slots legados `JWT_SIGNING_KEY`/`SESSION_SECRET`/`OIDC_CLIENT_ID`/`OIDC_CLIENT_SECRET` de §2.3 (aqueles nunca existiram no código real — ver runbook). Fonte de verdade e plano completo: [`runbooks/cognito-auth.md`](runbooks/cognito-auth.md).
+>
+> **Critério de centralização:** tudo que é permanente (só muda se o app client/pool for recriado) vive num único secret, secreto ou não. Só os dois flags de rollout — transitórios por definição — ficam fora, como env var simples na task definition.
+
+**Secret único no Secrets Manager** (criado manualmente, não pelo Terraform):
+
+| Nome do slot | Propósito | Quem lê |
+|---|---|---|
+| `AUTH_COGNITO_CLIENT_ID` | ID do app client Cognito | `web-app` (BFF) · `core-api` |
+| `AUTH_COGNITO_CLIENT_SECRET` | Secret do app client (único item realmente sensível do conjunto) | `web-app` (BFF) |
+| `AUTH_COGNITO_USER_POOL_ID` | ID do User Pool | `core-api` |
+| `AUTH_COGNITO_ISSUER_URL` | Issuer para validar `iss` do JWT | `core-api` |
+| `AUTH_COGNITO_JWKS_URL` | Endpoint JWKS (verificação de assinatura) | `core-api` |
+| `AUTH_COGNITO_DOMAIN` | Base da Hosted UI | `web-app` (BFF) |
+| `AUTH_COGNITO_REDIRECT_URI` | Callback OAuth | `web-app` (BFF) |
+| `AUTH_COGNITO_LOGOUT_URI` | URL de logout (sem barra final) | `web-app` (BFF) |
+| `AUTH_COGNITO_SCOPES` | Scopes do authorization request | `web-app` (BFF) |
+| `AUTH_COGNITO_REGION` | Região do pool | `core-api` |
+
+**Fora do secret — plain env na task definition (transitório, só durante o rollout):**
+
+| Nome do slot | Propósito | Quem lê |
+|---|---|---|
+| `AUTH_COGNITO_ENABLED` | Liga o caminho Cognito em paralelo ao legado | `web-app` + `core-api` |
+| `AUTH_LEGACY_ENABLED` | Mantém o login ES256 ativo; `false` no cutover | `web-app` + `core-api` |
+
+> App client criado **manualmente** no Console (não pelo Terraform) — o secret não deve tocar o state. User Pool gerenciado por Terraform. Backend e frontend compartilham o mesmo secret e a mesma execution role.
+
 ### 2.4. Integrações externas (futuras)
 
 | Nome do slot | Propósito | Quem lê | Rotação |
