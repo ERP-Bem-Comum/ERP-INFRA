@@ -366,7 +366,8 @@ Remover a env (ou `value: "enforced"`) → nova revision → `update-service`. A
 
 ## RB-005 — core-api `/auth/login` 5xx
 - **Sintoma:** o web-app loga `core-api-auth:unmapped-error-slug status:5xx`; `/health` do core-api pode estar 200.
-- **Causas comuns:** DB (`*_DATABASE_URL` errada/sem SSL/pool), argon2/bcrypt (módulo nativo incompatível com o Node/arch → crasha só no verify de senha), `AUTH_JWT_*` ausente/malformada.
+- **Causas comuns:** DB (`*_DATABASE_URL` errada/sem SSL/pool), argon2/bcrypt (módulo nativo incompatível com o Node/arch → crasha só no verify de senha).
+- **⚠️ `AUTH_JWT_*` NÃO é mais causa deste sintoma** (core-api #515): chave ausente, par incompleto ou PEM inválido passou a derrubar o **boot** com `exit 78`, antes de a porta abrir. O sintoma correspondente virou "container nunca fica healthy" → veja [RB-003](#rb-003--container-crasha-no-boot) e procure `AUTH_JWT_` no stderr do boot. Se o container está de pé e servindo, a chave está configurada.
 - **Resolução:**
   1. Pegue o **stack trace do core-api** no horário do erro.
   2. Cruze com o catálogo (DB / JWT). Confirme drivers=mysql + as URLs.
