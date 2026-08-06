@@ -173,13 +173,25 @@ services:
   # Monitorar com `docker stats --no-stream`.
   # ─────────────────────────────────────────────────────────────────────────────
 
-  core-api-outbox-contracts:
+  # ── Workers consolidados (#407 Fatia 2) ─────────────────────────────────────
+  # Três runners por WORKER_GROUP, no lugar dos cinco standalone anteriores. O
+  # runner (`src/workers/runner/run.ts`) lê WORKER_GROUP e monta as specs do
+  # grupo — ver `src/workers/runner/specs.ts` §GROUPS.
+  #
+  # ⚠️ `worker-projections` passa a rodar TAMBÉM o payable-view-projection, que
+  # nunca subiu neste ambiente (issue #411). É estreia, não continuidade: a
+  # projeção começa a consumir eventos e `fin_payable_view` só reflete o
+  # histórico após backfill.
+  #
+  # O sweeper NÃO entra aqui — não pertence a nenhum grupo do #407 e segue
+  # standalone logo abaixo.
+
+  worker-outbox:
     image: ${CORE_API_IMAGE:?defina CORE_API_IMAGE}
     restart: unless-stopped
     # Workers não expõem HTTP — o HEALTHCHECK herdado da imagem (fetch em :3000/health)
-    # sempre falharia ("unhealthy") e o `up --wait` do deploy.sh sairia != 0 (deploy
-    # vermelho). Substituído por liveness leve que passa enquanto o container roda;
-    # processo morto = restart policy (unless-stopped) reergue.
+    # sempre falharia e o `up --wait` do deploy.sh sairia != 0. Liveness leve: passa
+    # enquanto o container roda; processo morto = restart policy reergue.
     healthcheck:
       test: ["CMD-SHELL", "exit 0"]
       interval: 30s
@@ -192,41 +204,12 @@ services:
         export MYSQL_APP_PASSWORD="$$(cat /run/secrets/mysql_app_password)"
         DB_URL="mysql://core_app:$${MYSQL_APP_PASSWORD}@mysql:3306/core"
         export CONTRACTS_DATABASE_URL="$${DB_URL}"
-        exec node src/modules/contracts/worker/run.ts
-    environment:
-      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=128
-    depends_on:
-      mysql:
-        condition: service_healthy
-      core-api:
-        condition: service_healthy
-    secrets:
-      - mysql_app_password
-    mem_limit: 192m
-    logging: *logging
-    security_opt:
-      - no-new-privileges:true
-    networks:
-      - internal
-
-  core-api-outbox-partners:
-    image: ${CORE_API_IMAGE:?defina CORE_API_IMAGE}
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "exit 0"]
-      interval: 30s
-      timeout: 3s
-      retries: 2
-      start_period: 5s
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        export MYSQL_APP_PASSWORD="$$(cat /run/secrets/mysql_app_password)"
-        DB_URL="mysql://core_app:$${MYSQL_APP_PASSWORD}@mysql:3306/core"
         export PARTNERS_DATABASE_URL="$${DB_URL}"
-        exec node src/modules/partners/worker/run.ts
+        exec node src/workers/runner/run.ts
     environment:
-      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=128
+      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=160
+      WORKER_GROUP: outbox
+      OUTBOX_CONSUMER_ID: worker-outbox
     depends_on:
       mysql:
         condition: service_healthy
@@ -234,16 +217,19 @@ services:
         condition: service_healthy
     secrets:
       - mysql_app_password
-    mem_limit: 192m
+    mem_limit: 224m
     logging: *logging
     security_opt:
       - no-new-privileges:true
     networks:
       - internal
 
-  core-api-supplier-projection:
+  worker-projections:
     image: ${CORE_API_IMAGE:?defina CORE_API_IMAGE}
     restart: unless-stopped
+    # Workers não expõem HTTP — o HEALTHCHECK herdado da imagem (fetch em :3000/health)
+    # sempre falharia e o `up --wait` do deploy.sh sairia != 0. Liveness leve: passa
+    # enquanto o container roda; processo morto = restart policy reergue.
     healthcheck:
       test: ["CMD-SHELL", "exit 0"]
       interval: 30s
@@ -255,11 +241,14 @@ services:
       - |
         export MYSQL_APP_PASSWORD="$$(cat /run/secrets/mysql_app_password)"
         DB_URL="mysql://core_app:$${MYSQL_APP_PASSWORD}@mysql:3306/core"
+        export CONTRACTS_DATABASE_URL="$${DB_URL}"
         export PARTNERS_DATABASE_URL="$${DB_URL}"
         export FINANCIAL_DATABASE_URL="$${DB_URL}"
-        exec node src/workers/supplier-view-projection/run.ts
+        exec node src/workers/runner/run.ts
     environment:
-      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=128
+      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=160
+      WORKER_GROUP: projections
+      OUTBOX_CONSUMER_ID: worker-projections
     depends_on:
       mysql:
         condition: service_healthy
@@ -267,49 +256,19 @@ services:
         condition: service_healthy
     secrets:
       - mysql_app_password
-    mem_limit: 192m
+    mem_limit: 224m
     logging: *logging
     security_opt:
       - no-new-privileges:true
     networks:
       - internal
 
-  core-api-contract-count-projection:
+  worker-email:
     image: ${CORE_API_IMAGE:?defina CORE_API_IMAGE}
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "exit 0"]
-      interval: 30s
-      timeout: 3s
-      retries: 2
-      start_period: 5s
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        export MYSQL_APP_PASSWORD="$$(cat /run/secrets/mysql_app_password)"
-        DB_URL="mysql://core_app:$${MYSQL_APP_PASSWORD}@mysql:3306/core"
-        export CONTRACTS_DATABASE_URL="$${DB_URL}"
-        export PARTNERS_DATABASE_URL="$${DB_URL}"
-        exec node src/workers/contract-count-projection/run.ts
-    environment:
-      NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=128
-    depends_on:
-      mysql:
-        condition: service_healthy
-      core-api:
-        condition: service_healthy
-    secrets:
-      - mysql_app_password
-    mem_limit: 192m
-    logging: *logging
-    security_opt:
-      - no-new-privileges:true
-    networks:
-      - internal
-
-  core-api-email-dispatch:
-    image: ${CORE_API_IMAGE:?defina CORE_API_IMAGE}
-    restart: unless-stopped
+    # Workers não expõem HTTP — o HEALTHCHECK herdado da imagem (fetch em :3000/health)
+    # sempre falharia e o `up --wait` do deploy.sh sairia != 0. Liveness leve: passa
+    # enquanto o container roda; processo morto = restart policy reergue.
     healthcheck:
       test: ["CMD-SHELL", "exit 0"]
       interval: 30s
@@ -324,13 +283,14 @@ services:
         export AUTH_DATABASE_URL="$${DB_URL}"
         export PARTNERS_DATABASE_URL="$${DB_URL}"
         if [ -s /run/secrets/smtp_pass ]; then export SMTP_PASS="$$(cat /run/secrets/smtp_pass)"; fi
-        exec node src/workers/email-dispatch/run.ts
+        exec node src/workers/runner/run.ts
     environment:
       NODE_OPTIONS: --experimental-strip-types --no-warnings --max-old-space-size=128
+      WORKER_GROUP: email
+      OUTBOX_CONSUMER_ID: worker-email
       EMAIL_PROVIDER: smtp
       EMAIL_FROM: ${EMAIL_FROM:-}
       # Amazon SES via SMTP (sandbox em QA — destinatários verificados).
-      # Configurar SMTP_HOST=email-smtp.<região>.amazonaws.com no .env.
       # Sem SMTP_HOST/USER → Nodemailer no-op (worker sobe mas não envia e-mail).
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -350,7 +310,6 @@ services:
       - no-new-privileges:true
     networks:
       - internal
-
   # Front + BFF (TanStack Start). Borda pública via Caddy; consome o core-api na rede
   # interna (CORE_API_URL). Boot exige só CORE_API_URL (ver src/external/config/env.config.ts).
   web:
