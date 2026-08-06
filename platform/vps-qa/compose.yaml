@@ -61,6 +61,7 @@ services:
         export CONTRACTS_DATABASE_URL="$${DB_URL}"
         export PROGRAMS_DATABASE_URL="$${DB_URL}"
         export FINANCIAL_DATABASE_URL="$${DB_URL}"
+        export BUDGET_PLANS_DATABASE_URL="$${DB_URL}"
         export AUTH_JWT_PRIVATE_KEY="$$(cat /run/secrets/auth_jwt_private_key)"
         export AUTH_JWT_PUBLIC_KEY="$$(cat /run/secrets/auth_jwt_public_key)"
         export S3_ACCESS_KEY_ID="$$(cat /run/secrets/s3_access_key_id)"
@@ -76,12 +77,9 @@ services:
       CONTRACTS_DRIVER: mysql
       PROGRAMS_DRIVER: mysql
       FINANCIAL_DRIVER: mysql
+      BUDGET_PLANS_DRIVER: mysql
+      REPORTS_DRIVER: mysql
       AUTH_RESET_BASE_URL: ${APP_URL:?defina APP_URL}
-      # Bases dos links de e-mail de ativação de convite e de autocadastro (core-api #331).
-      # Obrigatórias em NODE_ENV=production (ausente/vazia = erro no boot). Mesmo padrão do reset.
-      # O core-api anexa "?token=<token>" à base. Usamos ${APP_URL} puro (sem path) porque as
-      # páginas públicas de ativação/autocadastro ainda NÃO existem no web-app (backend-ahead-of-
-      # frontend); trocar por ${APP_URL}/<rota> quando o front implementar as telas.
       AUTH_ACTIVATION_BASE_URL: ${APP_URL:?defina APP_URL}
       PARTNERS_SELF_REGISTRATION_BASE_URL: ${APP_URL:?defina APP_URL}
       AUTH_LOGIN_RATE_LIMIT_MAX: ${AUTH_LOGIN_RATE_LIMIT_MAX:-5}
