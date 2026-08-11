@@ -286,6 +286,33 @@ Tarefa agendada do Windows, rodando sob a **conta de serviço** (não sob conta 
 Controlar a tarefa (habilitar, desabilitar, executar sob demanda) exige **administrador local**,
 porque ela roda sob outra identidade. Ver §10.
 
+### Convivência com o patching do SO
+
+O SO é atualizado pelo **SSM Patch Manager**, provisionado no módulo `module_stcp_ec2`. A política
+do Windows permanece com `NoAutoUpdate=1` **de propósito**: sem isso o sistema instalaria e
+reiniciaria por conta própria, competindo com a janela.
+
+Duas janelas de manutenção, deliberadamente desacopladas:
+
+| Janela | Horário (America/Sao_Paulo) | O que faz |
+|---|---|---|
+| patch | domingo 03:00, duração 3h, cutoff 1h | desativa a tarefa do agente, instala patches, reinicia se preciso |
+| resume | domingo 07:00 | reativa a tarefa do agente |
+
+A reativação **não** é a última tarefa da janela de patch. Se o patch falhar, estourar o cutoff ou a
+instância reiniciar no meio, uma tarefa final não rodaria e o agente ficaria desligado sem ninguém
+perceber. Em janela própria ela acontece de qualquer forma, e `Enable-ScheduledTask` é idempotente.
+O custo aceito é o agente ficar parado algumas horas na madrugada de domingo, quando o banco não
+processa pagamento.
+
+> ⚠️ **Dependência fácil de esquecer.** As tarefas de desligar e religar o agente só existem quando
+> `manage_agent_task_during_patch = true` no módulo. Enquanto a tarefa do agente estiver desativada
+> de propósito, a flag fica `false`, senão a janela de retomada a habilitaria sozinha e o agente
+> entraria em operação (inclusive a recepção, que confirma recebimento ao banco).
+>
+> **Ao colocar o agente em produção, virar a flag para `true`.** Sem isso o patch reinicia a máquina
+> sem desligar o agente antes, e uma remessa em voo termina em revisão humana.
+
 ---
 
 ## 10. Credenciais e acessos
@@ -347,14 +374,13 @@ Para transmissão real, aguardar a definição da caixa de homologação do banc
 
 | Item | Responsável | Bloqueia |
 |---|---|---|
-| Nomenclatura do arquivo de remessa, a confirmar com o Bradesco | Infra | transmissão real |
-| Caixa ou serviço de **homologação** do banco, para testar envio sem risco | Infra | validação ponta a ponta |
+| Nomenclatura do arquivo de remessa, a confirmar com o Bradesco | Dev + Infra | transmissão real |
+| Caixa ou serviço de **homologação** do banco, para testar envio sem risco | Dev + Infra | validação ponta a ponta |
 | Validação da transmissão (nunca exercitada) | Dev | entrada em produção |
 | Confirmar comportamento do `-w 0` em execução automatizada | Dev | agendamento confiável |
-| Desligar a **atualização automática** do cliente e trocar por janela controlada | Infra | política de mudança |
+| ~~Desligar a atualização automática do cliente~~ | — | **resolvido**: `[Updater] Enabled=0` no `CTCP.INI`, sem tarefa agendada nem serviço de atualização na instância (verificado 2026-08-10) |
 | Sincronizar a cópia da instância com a versão do repositório | Dev | handover |
-| Destino dos retornos históricos já coletados, arquivados na instância | Infra + Financeiro | conciliação |
-| ADR novo substituindo a parte de relay do ADR-0008 (SSH trocado por S3) | Infra | rastreabilidade da decisão |
+| ADR novo substituindo a parte de relay do ADR-0008 (SSH trocado por S3) | Dev | rastreabilidade da decisão |
 
 ---
 
