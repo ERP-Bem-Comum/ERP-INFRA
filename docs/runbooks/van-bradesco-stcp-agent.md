@@ -8,7 +8,8 @@
 | **Donos** | Escrito pelo Time de Infra · **a assumir: time de desenvolvimento (`core-api`)** |
 | **Público** | Dev responsável pela integração bancária + Infra + Oncall |
 | **Última atualização** | 2026-08-10 |
-| **Pré-leitura** | `core-api`: ADR-0008 (arquitetura Bradesco) · Inquiry-0002 · BC Integração Bancária |
+| **Pré-leitura** | `core-api`: **ADR-0060** (transporte via S3, supersedes o relay do 0008) · **ADR-0061** (contrato do bucket) · Inquiry-0002 · BC Integração Bancária |
+| **Contrato autoritativo** | O contrato de prefixos e do `status/` é normativo no **ADR-0061**. Este runbook descreve a implementação; em caso de divergência, o ADR vence. |
 
 > **Status:** 🔵 **PLANEJADA**
 >
@@ -78,6 +79,8 @@ controle local antes da transmissão.
 
 ## 3. Contrato com o backend
 
+> **Normativo no ADR-0061.** O que segue descreve a implementação. Se divergir do ADR, o ADR vence.
+
 Cinco prefixos, dentro do bucket dedicado à VAN bancária. Há bucket separado por ambiente
 (homologação e produção); o prefixo de rascunho existe **somente** no de homologação.
 
@@ -142,6 +145,15 @@ A caixa postal é **do convênio, não do sistema**. Chegam arquivos de retorno 
 feitas fora da integração, sem correspondência com remessa alguma enviada pelo `core-api`. O backend
 precisa tratar isso como caso esperado: processa o que casa, **segrega e alerta** o que não casa, e
 nunca falha o lote inteiro por referência desconhecida.
+
+> ⚠️ **Isto vale em produção, não só em teste.** A recepção executa a cada ciclo e **consome a caixa
+> inteira**, confirmando recebimento (EERP) de tudo que encontrar. O banco não reenvia. Portanto
+> qualquer arquivo destinado a outro sistema ou pessoa que use o mesmo convênio passa a existir
+> **apenas no nosso bucket**, sob `retorno/`.
+>
+> Decisão em aberto, a levar ao alinhamento: **alguém mais consome essa caixa hoje?** Se o
+> financeiro depende desses retornos para conciliação, é preciso definir como eles chegam a quem
+> usa. Ver §13.
 
 ---
 
@@ -380,13 +392,19 @@ Para transmissão real, aguardar a definição da caixa de homologação do banc
 | Confirmar comportamento do `-w 0` em execução automatizada | Dev | agendamento confiável |
 | ~~Desligar a atualização automática do cliente~~ | — | **resolvido**: `[Updater] Enabled=0` no `CTCP.INI`, sem tarefa agendada nem serviço de atualização na instância (verificado 2026-08-10) |
 | Sincronizar a cópia da instância com a versão do repositório | Dev | handover |
-| ADR novo substituindo a parte de relay do ADR-0008 (SSH trocado por S3) | Dev | rastreabilidade da decisão |
+| Definir se **alguém mais consome a caixa do convênio** e como esses retornos chegam a quem usa (§3) | Infra + Financeiro | decisão de operação, não de código |
+| `Move-S3Object` não verifica `$LASTEXITCODE`: falha no `mv` faz remessa transmitida aparecer como duplicada em `falhas/` (achado da revisão do PR #30) | Dev | diagnóstico enganoso em produção |
+| `Start-Process -PassThru` sem acessar `.Handle`: o `ExitCode` pode vir nulo no PS 5.1 (achado da revisão do PR #30) | Dev | não observado neste ambiente; correção preventiva |
+| Rotação do ledger (`.processados.txt`), hoje sem poda e com busca linear | Dev | irrelevante no volume atual |
+| ~~ADR novo substituindo a parte de relay do ADR-0008~~ | — | **resolvido**: ADR-0060 faz o `supersedes` parcial do 0008 e ADR-0061 registra o contrato do bucket (verificado 2026-08-11) |
 
 ---
 
 ## Referências
 
-- `core-api`: [handbook/architecture/adr/0008-bradesco-integration-architecture.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/architecture/adr/0008-bradesco-integration-architecture.md) (arquitetura original, com relay por SSH que este desenho substitui)
+- `core-api`: [handbook/architecture/adr/0060-van-transport-via-s3-bucket-supersedes-0008-relay.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/architecture/adr/0060-van-transport-via-s3-bucket-supersedes-0008-relay.md) (**decisão vigente**: transporte via S3, supersedes parcial do 0008)
+- `core-api`: [handbook/architecture/adr/0061-van-bucket-contract-supersedes-0060-pendencies.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/architecture/adr/0061-van-bucket-contract-supersedes-0060-pendencies.md) (**contrato normativo** do bucket: prefixos, `status/`, ciclo de vida, caixa do convênio)
+- `core-api`: [handbook/architecture/adr/0008-bradesco-integration-architecture.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/architecture/adr/0008-bradesco-integration-architecture.md) (arquitetura original, com relay por SSH; **superseded** na parte de relay pelo 0060)
 - `core-api`: [handbook/inquiries/0002-bradesco-van-architecture.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/inquiries/0002-bradesco-van-architecture.md) (investigação do legado)
 - `core-api`: [handbook/domain_questions/financeiro/bounded-contexts/integracao-bancaria.md](https://github.com/ERP-Bem-Comum/core-api/blob/dev/handbook/domain_questions/financeiro/bounded-contexts/integracao-bancaria.md) (modelo de domínio, invariantes de remessa e retorno)
 - Manual do fabricante: STCP OFTP Client, Riversoft (tabelas de código de erro por interface)

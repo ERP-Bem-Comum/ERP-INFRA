@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **Tipo** | Artefato operacional (script PowerShell executado na instância Windows do STCPCLT) |
-| **Decisão-mãe** | `core-api`: ADR-0008 (integração Bradesco). O relay por SSH deste ADR foi **substituído por S3** — ADR novo pendente |
+| **Decisão-mãe** | `core-api`: **ADR-0060** (transporte via S3, supersedes o relay do ADR-0008) e **ADR-0061** (contrato normativo do bucket) |
 | **Runbook** | [`van-bradesco-stcp-agent.md`](../../docs/runbooks/van-bradesco-stcp-agent.md) — contrato de prefixos, fluxo, decisões, modos de falha, acessos |
 | **Donos** | Escrito pela Infra · **a assumir: time de desenvolvimento (`core-api`)** |
 | **Status** | 🔵 **PLANEJADA** — a conexão com a VAN está validada; **o agente nunca rodou em ciclo completo** e a transmissão nunca foi exercitada |
