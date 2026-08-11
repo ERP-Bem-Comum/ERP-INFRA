@@ -35,6 +35,10 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 
+# Agente STCP (VAN Bradesco) — configuração real do ambiente (bucket, caminhos,
+# nome de perfil). O modelo versionado é agente.config.example.ps1.
+platform/stcp-agent/agente.config.ps1
+
 # Pulumi
 **/Pulumi.*.yaml
 

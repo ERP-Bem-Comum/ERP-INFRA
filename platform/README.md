@@ -46,6 +46,15 @@ produção descrito em [`../docs/environments.md`](../docs/environments.md).
 > A antiga produção econômica single-node em Lightsail foi descartada
 > ([`ADR-0002`](../docs/adr/0002-producao-economica-aws-lightsail.md), superada).
 
+## VAN Bradesco (integração bancária)
+
+- Instância **Windows** em subnet privada rodando o **STCPCLT** (cliente OFTP da VAN), provisionada
+  pelo módulo `module_stcp_ec2` no repo `erp-bem-comum-terraform`.
+- A aplicação **não conecta na instância**. A troca de arquivos passa por **S3**, e um agente na
+  própria instância faz o transporte: [`stcp-agent/`](stcp-agent/).
+- Runbook e handover: [`../docs/runbooks/van-bradesco-stcp-agent.md`](../docs/runbooks/van-bradesco-stcp-agent.md).
+- Substitui o relay por SSH previsto no ADR-0008 do `core-api`; **ADR novo pendente**.
+
 ---
 
 ## ⚠️ Para o time de infra
@@ -132,7 +141,9 @@ Atualizem este quadro conforme provisionarem:
 | Prometheus + dashboards | 🔵 | 🔵 | 🔵 | — |
 | Tracing (OTLP collector) | 🔵 | 🔵 | 🔵 | — |
 | Alertas | 🔵 | 🔵 | 🔵 | — |
-| Egress whitelist Bradesco | 🔵 | 🔵 | 🔵 | — |
+| Egress whitelist Bradesco | 🔵 | 🔵 | 🟡 conectividade validada, egress ainda aberto | 2026-08-10 |
+| VAN Bradesco — VM + STCPCLT | ⚪ | ⚪ | 🟡 cliente licenciado e recepção validada; **transmissão não** | 2026-08-10 |
+| VAN Bradesco — agente de transporte | ⚪ | 🔵 | 🔵 escrito, nunca executado ([`stcp-agent/`](stcp-agent/)) | 2026-08-10 |
 
 🔵 = não provisionado · 🟡 = parcial · 🟢 = pronto e validado · ⚪ = não aplicável · 🔴 = problema conhecido
 
