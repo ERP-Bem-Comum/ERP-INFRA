@@ -48,9 +48,32 @@ O agente é **transporte burro**. Ele move arquivo, executa o STCPCLT e registra
 Ele **não**: interpreta CNAB, conhece segmento, lê código de ocorrência do banco, decide nada de
 negócio, nem faz retentativa de remessa. Tudo isso pertence ao backend.
 
-**Handover:** o script foi inicialmente escrito pelo time de Infra como facilitação. A **validação inicial e a
-manutenção contínua são do time de desenvolvimento**, que é quem detém o contrato de dados e o
-domínio financeiro. A Infra permanece dona da instância e das permissões IAM.
+**Handover:** o script foi inicialmente escrito pelo time de Infra como facilitação. A **validação
+inicial e a manutenção contínua são do time de desenvolvimento**, que é quem detém o contrato de
+dados e o domínio financeiro.
+
+A fronteira, acordada em 2026-08-11, é entre **o software da integração** e **a máquina**:
+
+| Sob o time de desenvolvimento | Sob a Infra |
+|---|---|
+| o agente (`agente.ps1` e a configuração dele) | a instância EC2, a ENI e os volumes |
+| a configuração do cliente STCPCLT: `CTCP.INI`, INI do perfil, certificado, identificação Odette, diretórios | security group, role IAM e políticas por prefixo |
+| a tarefa agendada do agente | AWS Backup, janela de patch, alarme de status |
+| o contrato de dados com o backend | os buckets e o endpoint da VPC |
+
+Consequência prática: o dev tem **administrador local** na instância. As ACLs que antes protegiam a
+configuração do cliente deixaram de ser mecanismo de separação, porque administrador as ignora. A
+fronteira passa a ser **acordo**, não controle técnico.
+
+Duas coisas que atravessam a fronteira e exigem aviso mútuo:
+
+- **Colocar o agente em operação** exige a Infra virar `manage_agent_task_during_patch` (§9), senão
+  o patch reinicia a máquina sem desligar o agente antes.
+- **Mudar caminho, nome de perfil ou estrutura de diretórios do cliente** desatualiza a §6 e a §7
+  deste runbook, e pode desalinhar o `user_data` do módulo Terraform.
+
+O script é **versionado** em [`platform/stcp-agent/`](../../platform/stcp-agent/) (§8). A cópia que
+roda na instância deve sair do repositório, nunca ser editada direto no disco.
 
 O script é **versionado** em [`platform/stcp-agent/`](../../platform/stcp-agent/) (§8). A cópia que
 roda na instância deve sair do repositório, nunca ser editada direto no disco.
@@ -340,14 +363,21 @@ ambientes separados.
 
 Acesso humano:
 
-- Administração da instância: **SSM Session Manager**. RDP fica desabilitado por padrão e é
-  break-glass.
-- Acesso do dev responsável: usuário local dedicado, membro de `Remote Desktop Users`, **não**
-  administrador, alcançado por túnel SSH pelo bastion. Recebe escrita nas pastas de trabalho do
-  agente e nas pastas de dados do perfil, e **somente leitura** na raiz do STCP, para que
-  configuração do cliente e certificado continuem sob a Infra.
-- Controle da tarefa agendada exige administrador local. Enquanto o handover não se completar, a
-  Infra mantém a tarefa e o dev valida executando o script manualmente.
+- Administração pela Infra: **SSM Session Manager**. Não há porta de entrada para a aplicação; o
+  RDP é restrito ao bastion e serve como break-glass.
+- **Dev responsável: conta local nominal com administrador local**, membro de `Remote Desktop Users`,
+  alcançada por túnel SSH pelo bastion. Concedido em 2026-08-11, quando a configuração do cliente
+  STCPCLT passou para o time de desenvolvimento (§1). É o privilégio que permite controlar a tarefa
+  agendada, que roda sob a conta de serviço.
+- **Conta de serviço** (`svc_van`): identidade sob a qual a tarefa agendada roda. Não é conta de
+  login remoto, não está em `Administrators` nem em `Remote Desktop Users`.
+- A senha do `Administrator` local segue como break-glass da Infra, recuperável pelo key pair da
+  instância. **Não é compartilhada**: o que dá rastreabilidade é a conta nominal de cada pessoa.
+
+> ⚠️ Como o dev tem administrador, as ACLs de arquivo **não** separam mais responsabilidades nesta
+> máquina. A separação descrita na §1 é acordo entre os times, não controle técnico. Mudança do lado
+> da infraestrutura (patch, backup, IAM, security group) continua passando pela Infra por combinação,
+> não por impedimento.
 
 ---
 
