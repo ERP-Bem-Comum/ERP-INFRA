@@ -79,9 +79,14 @@ services:
       FINANCIAL_DRIVER: mysql
       BUDGET_PLANS_DRIVER: mysql
       REPORTS_DRIVER: mysql
-      AUTH_RESET_BASE_URL: ${APP_URL:?defina APP_URL}
-      AUTH_ACTIVATION_BASE_URL: ${APP_URL:?defina APP_URL}
-      PARTNERS_SELF_REGISTRATION_BASE_URL: ${APP_URL:?defina APP_URL}
+      # Links dos e-mails transacionais: cada um aponta para a SUA tela do front. Os tres NAO
+      # podem compartilhar a mesma base, senao o convite de colaborador e a ativacao abrem a
+      # tela de reset (ou 404), como aconteceu em homologacao (core-api #739). APP_URL e SO A
+      # ORIGEM (https://host, sem path); o path de cada tela e anexado aqui. Rotas reais do
+      # web-app (src/routes/): reset-password.tsx, activate.tsx, autocadastro.tsx.
+      AUTH_RESET_BASE_URL: ${APP_URL:?defina APP_URL}/reset-password
+      AUTH_ACTIVATION_BASE_URL: ${APP_URL:?defina APP_URL}/activate
+      PARTNERS_SELF_REGISTRATION_BASE_URL: ${APP_URL:?defina APP_URL}/autocadastro
       AUTH_LOGIN_RATE_LIMIT_MAX: ${AUTH_LOGIN_RATE_LIMIT_MAX:-5}
       AUTH_LOGIN_RATE_LIMIT_WINDOW: ${AUTH_LOGIN_RATE_LIMIT_WINDOW:-1 minute}
       # Atrás do Caddy na mesma rede docker — confiar nos X-Forwarded-*.
