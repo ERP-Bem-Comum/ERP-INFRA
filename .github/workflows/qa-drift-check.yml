@@ -1,0 +1,192 @@
+name: qa-drift-check
+
+# Confere periodicamente se o que está RODANDO em QA é o HEAD da `develop` do web-app — e, quando não
+# for, diz POR QUÊ. Nasceu do incidente de 28/07–10/08: o gate do Trivy barrava o job `deploy-qa` do
+# web-app, mas o `deploy.sh` desta VPS (chamado TAMBÉM pelo pipeline do core-api) puxa a stack inteira
+# pela tag flutuante `:qa` — então a imagem reprovada entrava em QA de carona, e ninguém percebeu por
+# 13 dias. Depois da correção no web-app (a `:qa` só é promovida com o gate verde), o efeito inverteu:
+# gate vermelho agora SEGURA QA na build anterior, silenciosamente. Este check é o sinal que faltava
+# nos dois sentidos.
+#
+# Por que ele mora no ERP-INFRA e não no web-app:
+#  - `schedule` só dispara da branch DEFAULT do repo. Aqui a default é `main`; no web-app os workflows
+#    vivem na `develop`, onde `schedule` nunca roda (ver §4 do runbook deploy-and-operations.md).
+#  - o dono da VPS de QA é este repo — "o que está rodando lá" é pergunta de infra.
+#
+# Sem segredo nenhum: `/version` é público (via Caddy) e os dois repos são públicos, então o
+# GITHUB_TOKEN do próprio run lê commits e runs do web-app.
+
+on:
+  schedule:
+    - cron: "0 */6 * * *" # 4x/dia; drift de QA não precisa de granularidade menor
+  workflow_dispatch:
+
+concurrency:
+  group: qa-drift-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write # abre/comenta/fecha a issue de drift
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QA_URL: https://erp-qa.gabrieladeraldo.dev
+      WEB_REPO: ERP-Bem-Comum/web-app
+      WEB_BRANCH: develop
+      WEB_WORKFLOW: .github/workflows/build-publish.yml
+      ISSUE_TITLE: "🚨 QA fora de sincronia com a develop"
+      ISSUE_SEARCH: "QA fora de sincronia" # sem emoji: o `in:title` da busca não lida bem com eles
+      # Janela de tolerância: build verde recém-terminada ainda pode estar com o deploy em voo.
+      GRACE_MIN: "45"
+    steps:
+      - name: Descobre o que roda em QA e por que
+        id: diag
+        run: |
+          set -uo pipefail
+
+          # ── 1. O que está rodando: /version devolve o SHA injetado como build-arg (GIT_SHA) ────────
+          # 3 tentativas antes de declarar QA fora do ar — um 502 isolado do Caddy não vira incidente.
+          code=000
+          for i in 1 2 3; do
+            code=$(curl -sS -m 20 -o version.json -w '%{http_code}' "$QA_URL/version" || echo 000)
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+
+          rev=""
+          if [ "$code" = "200" ]; then
+            rev=$(jq -r '.revision // empty' version.json 2>/dev/null || echo "")
+          fi
+
+          # ── 2. O que deveria estar rodando ────────────────────────────────────────────────────────
+          head=$(gh api "repos/$WEB_REPO/commits/$WEB_BRANCH" --jq .sha)
+
+          # ── 3. O run de build-publish DESSE commit — é ele que separa "o gate barrou de propósito"
+          #       de "ninguém deployou". Sem isso o alerta diria só "QA atrás", que é o que já se sabia.
+          run_json=$(gh api "repos/$WEB_REPO/actions/runs?head_sha=$head&per_page=50" \
+            --jq "[.workflow_runs[] | select(.path == \"$WEB_WORKFLOW\")] | sort_by(.created_at) | last // empty")
+          run_status=$(echo "$run_json"     | jq -r '.status // empty')
+          run_concl=$(echo "$run_json"      | jq -r '.conclusion // empty')
+          run_url=$(echo "$run_json"        | jq -r '.html_url // empty')
+          run_updated=$(echo "$run_json"    | jq -r '.updated_at // empty')
+
+          age_min=999999
+          if [ -n "$run_updated" ]; then
+            age_min=$(( ( $(date -u +%s) - $(date -u -d "$run_updated" +%s) ) / 60 ))
+          fi
+
+          # ── 4. Diagnóstico ────────────────────────────────────────────────────────────────────────
+          # `rev` pode ser curto ou completo dependendo de como o build-arg for alimentado; comparar
+          # por prefixo aceita os dois sem o check virar falso positivo numa mudança de formato.
+          state=""
+          detail=""
+          if [ "$code" = "404" ] || { [ "$code" = "200" ] && [ -z "$rev" ]; }; then
+            # A rota não existe (ou existe sem `revision`): a imagem em QA é anterior ao `ARG GIT_SHA`
+            # do web.Dockerfile. Isso JÁ é drift — só não dá pra medir de quanto. Esperado até a
+            # primeira promoção depois do web-app#336; se persistir, é drift de verdade.
+            state="SEM_VERSION"
+            detail="\`GET $QA_URL/version\` devolveu \`$code\` sem \`revision\` — a imagem em QA é anterior ao \`ARG GIT_SHA\` do \`web.Dockerfile\`. Enquanto a primeira promoção pós-web-app#336 não rodar, é esperado; depois disso, é drift. Confirmar na VPS com \`docker compose -f /opt/erp-qa/compose.yaml ps\`."
+          elif [ "$code" != "200" ]; then
+            state="QA_FORA"
+            detail="\`GET $QA_URL/version\` devolveu \`$code\` em 3 tentativas. QA pode estar fora do ar — checar Caddy/web na VPS (\`docker compose -f /opt/erp-qa/compose.yaml ps\`)."
+          elif [ "${head#"$rev"}" != "$head" ] || [ "${rev#"$head"}" != "$rev" ]; then
+            state="OK"
+            detail="QA roda \`$rev\`, que é o HEAD da \`$WEB_BRANCH\`."
+          elif [ -z "$run_json" ]; then
+            state="DOCS"
+            detail="O HEAD \`${head:0:7}\` não gerou run de \`build-publish\` — provavelmente um commit coberto pelo \`paths-ignore\` (\`**/*.md\`, \`handbook/**\`, \`specs/**\`, \`e2e/**\`). Nada a fazer."
+          elif [ "$run_status" != "completed" ]; then
+            state="PENDENTE"
+            detail="O build do HEAD ainda está em andamento ($run_status) — $run_url."
+          elif [ "$run_concl" = "success" ] && [ "$age_min" -lt "$GRACE_MIN" ]; then
+            state="PENDENTE"
+            detail="Build verde há $age_min min; deploy pode estar em voo (janela de $GRACE_MIN min)."
+          elif [ "$run_concl" = "success" ]; then
+            state="DEPLOY"
+            detail="A tag \`:qa\` FOI promovida (build verde há $age_min min — $run_url), mas QA continua em \`${rev:0:7}\`. Ou seja: **o deploy não chegou na VPS**. Olhar o job \`deploy-qa\` do run e a \`TS_AUTHKEY\` (expira 2026-09-23, issue web-app#92 / RB-008)."
+          else
+            state="GATE"
+            detail="O \`build-publish\` do HEAD terminou em \`$run_concl\` ($run_url) → a \`:qa\` **não** foi promovida e QA segue, de propósito, em \`${rev:0:7}\`. Se for CVE da base no Trivy: avançar o digest-pin do \`web.Dockerfile\`, **nunca** \`.trivyignore\`."
+          fi
+
+          {
+            echo "state=$state"
+            echo "rev=$rev"
+            echo "head=$head"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "detail<<EOF"
+            echo "$detail"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### qa-drift-check — \`$state\`"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| rodando em QA | \`${rev:-–}\` |"
+            echo "| HEAD da \`$WEB_BRANCH\` | \`$head\` |"
+            echo
+            echo "$detail"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Abre, atualiza ou fecha a issue de drift
+        env:
+          STATE: ${{ steps.diag.outputs.state }}
+          DETAIL: ${{ steps.diag.outputs.detail }}
+          REV: ${{ steps.diag.outputs.rev }}
+          HEAD_SHA: ${{ steps.diag.outputs.head }}
+        run: |
+          set -uo pipefail
+
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "$ISSUE_SEARCH in:title" --json number --jq '.[0].number // empty')
+
+          # PENDENTE e DOCS são estados benignos: não abrem issue nem fecham a que existir (o drift
+          # anterior pode continuar valendo). Só saem no summary do run.
+          case "$STATE" in
+            PENDENTE|DOCS)
+              echo "Estado benigno ($STATE) — nada a fazer."
+              exit 0
+              ;;
+            OK)
+              if [ -n "$num" ]; then
+                gh issue comment "$num" --repo "$GITHUB_REPOSITORY" \
+                  --body "✅ QA voltou a sincronizar: rodando \`$REV\` = HEAD da develop. Fechando. _(qa-drift-check)_"
+                gh issue close "$num" --repo "$GITHUB_REPOSITORY"
+              fi
+              exit 0
+              ;;
+          esac
+
+          # O marcador serve de anti-spam: rodando 4x/dia, só comenta quando o DIAGNÓSTICO muda
+          # (ex.: GATE → DEPLOY). Drift parado no mesmo estado não gera comentário novo.
+          marker="<!-- qa-drift:$STATE -->"
+          body="$marker
+          **Estado:** \`$STATE\`
+
+          | | |
+          |---|---|
+          | rodando em QA | \`${REV:-–}\` |
+          | HEAD da \`develop\` | \`$HEAD_SHA\` |
+
+          $DETAIL
+
+          <sub>Aberto/atualizado pelo \`qa-drift-check\` do ERP-INFRA. Fecha sozinho quando QA sincronizar.</sub>"
+
+          if [ -z "$num" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body "$body"
+            exit 0
+          fi
+
+          last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$num/comments?per_page=100" --jq '.[-1].body // empty')
+          [ -z "$last" ] && last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          case "$last" in
+            *"$marker"*) echo "Diagnóstico inalterado ($STATE) — sem comentário novo." ;;
+            *)           gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body" ;;
+          esac

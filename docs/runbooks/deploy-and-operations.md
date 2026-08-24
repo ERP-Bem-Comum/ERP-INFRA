@@ -20,7 +20,7 @@
 
 - **Subir:** [§3 dev local](#3-subir-a-aplicação) · [§4 QA (CI/CD)](#4-qa--cicd-o-jeito-normal) · [§5 prod (AWS ECS)](#5-prod-aws-ecs) · [§5.1 comandos AWS CLI](#51-comandos-úteis-aws-cli) · [§5.2 rollback ECS](#52-rollback-em-produção-ecs) · [§5.3 troubleshooting ECS](#53-troubleshooting-de-produção-ecs)
 - **Entender o pipeline (didático):** [`ci-cd-pipeline.md`](ci-cd-pipeline.md) (CodePipeline → CodeBuild → ECR → CodeDeploy → ECS)
-- **Verificar:** [§6 smoke checks](#6-verificação-pós-deploy-smoke-checks)
+- **Verificar:** [§6 smoke checks](#6-verificação-pós-deploy-smoke-checks) · [o que roda em QA e por quê (`qa-drift-check`)](#qa-drift-check--o-que-está-rodando-em-qa-e-por-quê)
 - **RBAC bypass (super-usuário):** [§7 modo `AUTH_RBAC_MODE`](#7-modo-de-operação-rbac-bypass-auth_rbac_mode--adr-0052)
 - **Quando algo quebra (RBs):** [RB-001 login "server"](#rb-001--login-falha-com-algo-deu-errado--error-server) · [RB-002 deploy vermelho](#rb-002--deploy-ci-vermelho) · [RB-003 boot crash](#rb-003--container-crasha-no-boot) · [RB-004 /ready 503](#rb-004--ready-retorna-503) · [RB-005 core-api 5xx](#rb-005--core-api-authlogin-5xx) · [RB-006 disco cheio](#rb-006--vps-sem-disco) · [RB-007 rollback](#rb-007--rollback) · [RB-008 rotação de key](#rb-008--rotação-da-auth-key-do-tailnet) · [RB-009 403 mudo](#rb-009--usuário-logado-recebe-403--acesso-negado-indevido-o-403-mudo)
 - **Manutenção:** [§11 rotação de segredos](#11-rotação-de-segredos-prazos) · [§12 escalonamento](#12-escalonamento) · [§13 melhoria contínua](#13-melhoria-contínua--automação)
@@ -91,14 +91,45 @@ cd ../ERP-INFRA/local
 ## 4. QA — CI/CD (o jeito normal)
 **`git push` em `develop`** → workflow **`build-publish-deploy (QA)`** faz tudo num run:
 ```
-build (Chainguard) → Trivy → push GHCR (:qa + :sha) → tailnet (TS_AUTHKEY) → SSH ubuntu@erp-bem-comum-qa
-  → docker system prune -af (auto-cura de disco) → /opt/erp-qa/deploy.sh (pull :qa + up --wait)
+build (Chainguard) → push GHCR (:sha) → Trivy → [gate verde] promove :qa → tailnet (TS_AUTHKEY)
+  → SSH ubuntu@erp-bem-comum-qa → docker system prune -af (auto-cura de disco)
+  → /opt/erp-qa/deploy.sh (pull :qa + up --wait) → smoke-check /ready
 ```
 Disparo = **push em `develop`** (é o gatilho confiável). ⚠️ `gh workflow run`/`workflow_dispatch`/`schedule`
 do GitHub **só disparam da branch default `main`** — como os workflows vivem na `develop`, **use push**
 (um commit vazio `git commit --allow-empty` força um run). Some isso some quando a `develop` virar default
 ou os workflows forem pra `main`.
-⚠️ o **core-api** tem pipeline/imagem própria; o `deploy.sh` puxa **as duas** — garanta que ele também publicou.
+
+### ⚠️ O `deploy.sh` puxa a STACK INTEIRA — inclusive o front
+`deploy.sh` roda `docker compose pull` sem argumento de serviço, e `WEB_IMAGE`/`CORE_API_IMAGE` no `.env`
+apontam para a tag **flutuante** `:qa`. O `deploy-qa.yml` do **core-api** termina em
+`tailscale ssh ubuntu@… /opt/erp-qa/deploy.sh` — logo, **todo deploy do core-api promove também o front
+que estiver na `:qa`**, sem passar pelo pipeline do web-app.
+
+Foi esse caminho que causou o incidente **28/07 → 10/08**: o gate do Trivy barrava o job `deploy-qa` do
+web-app (CVE da base Chainguard), mas o `push` da `:qa` acontecia **antes** do scan — e o pipeline do
+core-api levava a imagem reprovada para QA de carona — 27 deploys do core-api no período, sem sinal
+nenhum. Corrigido em
+[web-app#336](https://github.com/ERP-Bem-Comum/web-app/pull/336): a `:qa` só é promovida **depois** do
+gate verde. O efeito colateral é que **gate vermelho agora segura QA de propósito** — daí o check abaixo.
+
+### `qa-drift-check` — o que está rodando em QA, e por quê
+Workflow deste repo (`.github/workflows/qa-drift-check.yml`), 4×/dia + `workflow_dispatch`. Compara o
+`/version` de QA (SHA injetado como build-arg na imagem) com o HEAD da `develop` do web-app e, quando
+divergem, diz a **causa** — sem isso, "QA atrás" tem dois significados opostos:
+
+| Estado | Significado | Onde olhar |
+|---|---|---|
+| `OK` | QA = HEAD da `develop` | — |
+| `GATE` | build/gate vermelho → `:qa` **não** foi promovida, QA parado de propósito | issue aberta pelo `build-publish`; avançar o digest-pin do `web.Dockerfile` (**nunca** `.trivyignore`) |
+| `DEPLOY` | `:qa` promovida, mas a VPS não puxou → **o deploy não chegou** | job `deploy-qa` do run; `TS_AUTHKEY` (expira **2026-09-23**, RB-008 / web-app#92) |
+| `PENDENTE` | build em andamento ou verde há < 45 min | nada, aguardar |
+| `DOCS` | commit coberto por `paths-ignore` (`**/*.md`, `handbook/**`, `specs/**`, `e2e/**`) | nada |
+| `SEM_VERSION` | imagem em QA anterior ao `ARG GIT_SHA` | esperado até a 1ª promoção pós-#336; depois disso é drift |
+| `QA_FORA` | `/version` não respondeu em 3 tentativas | Caddy/web na VPS |
+
+`GATE`, `DEPLOY`, `SEM_VERSION` e `QA_FORA` abrem/atualizam **uma** issue (comenta só quando o
+diagnóstico muda) e ela **fecha sozinha** quando QA volta a sincronizar.
 
 ## 5. Prod (AWS ECS)
 
